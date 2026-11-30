@@ -1,9 +1,10 @@
 """Live integration tests against a real Lunogram Client API.
 
 Mirrors the JS SDK's e2e suite. These run only when live credentials are
-configured (``LUNOGRAM_API_KEY`` + ``LUNOGRAM_PROJECT_ID``); otherwise the whole
-module is skipped, so the regular unit `pytest` run stays offline and green. The
-dedicated `e2e.yml` workflow supplies the secrets.
+configured (``LUNOGRAM_API_KEY``; ``LUNOGRAM_PROJECT_ID`` is optional and looked
+up from the key when unset); otherwise the whole module is skipped, so the
+regular unit `pytest` run stays offline and green. The dedicated `e2e.yml`
+workflow supplies the secrets.
 """
 
 import os
@@ -15,12 +16,12 @@ import pytest
 from lunogram import Lunogram
 
 API_KEY = os.environ.get("LUNOGRAM_API_KEY")
-PROJECT_ID = os.environ.get("LUNOGRAM_PROJECT_ID")
+PROJECT_ID = os.environ.get("LUNOGRAM_PROJECT_ID")  # optional
 API_URL = os.environ.get("LUNOGRAM_API_URL")
 
 pytestmark = pytest.mark.skipif(
-    not (API_KEY and PROJECT_ID),
-    reason="live credentials (LUNOGRAM_API_KEY, LUNOGRAM_PROJECT_ID) not configured",
+    not API_KEY,
+    reason="live credentials (LUNOGRAM_API_KEY) not configured",
 )
 
 _STAMP = int(time.time())
