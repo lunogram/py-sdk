@@ -1,30 +1,49 @@
+import threading
 from uuid import UUID
+
+import requests
 
 # Default Client API endpoint. Includes the `/api` prefix; the `/client/...`
 # path is appended onto it. Override per-client with `url_endpoint` (e.g. to
 # point at a staging environment) — the same role as the JS SDK's `urlEndpoint`.
 DEFAULT_ENDPOINT = "https://console.lunogram.com/api"
 
-# Every authenticated Client API endpoint is scoped to a single project. The
-# project UUID is supplied once when the Lunogram client is constructed and is
-# injected here as a `/projects/<project_id>/` path segment, so callers never
-# pass it per request.
+# Management API endpoint through which an API key looks up the project it is
+# scoped to. It is not part of the vendored Client API spec.
+CURRENT_API_KEY_PATH = "admin/auth/key"
+
+# Every authenticated Client API endpoint is scoped to a single project and
+# addressed with a `/projects/<project_id>/` path segment, so callers never pass
+# the project per request. The project is either supplied when the Lunogram
+# client is constructed or looked up from the API key on first use.
 
 
-def _client_base(url_endpoint: str | None) -> str:
-    # The Client API always lives under `/api/client/...`. Accept the endpoint
-    # with or without a trailing `/api` (mirrors the JS SDK's `urlEndpoint`
-    # handling) and always re-add it, so the resource paths join cleanly with no
-    # missing or doubled segments.
+class ProjectLookupError(Exception):
+    """Raised when the project an API key belongs to cannot be looked up.
+
+    `response` is the failed HTTP response. Only API keys can look up their
+    project; pass `project_id` to the client for any other credential.
+    """
+
+    def __init__(self, message: str, response: requests.Response):
+        super().__init__(message)
+        self.response = response
+
+
+def _api_base(url_endpoint: str | None) -> str:
+    # The API always lives under `/api/...`. Accept the endpoint with or without
+    # a trailing `/api` (mirrors the JS SDK's `urlEndpoint` handling) and always
+    # re-add it, so the resource paths join cleanly with no missing or doubled
+    # segments.
     endpoint = (url_endpoint or DEFAULT_ENDPOINT).rstrip("/")
     if endpoint.endswith("/api"):
         endpoint = endpoint[: -len("/api")]
-    return f"{endpoint}/api/client/"
+    return f"{endpoint}/api/"
 
 
 def _validate_project_id(project_id: str) -> str:
     if not isinstance(project_id, str) or not project_id.strip():
-        raise ValueError("project_id is required and must be a non-empty string")
+        raise ValueError("project_id must be a non-empty string")
 
     try:
         UUID(project_id)
@@ -70,12 +89,72 @@ class _auth_methods:
         return self._project + f'auth-methods/{auth_method_id}/sessions'
 
 class client:
-    def __init__(self, project_id: str, url_endpoint: str | None = None):
-        self.project_id = _validate_project_id(project_id)
-        # e.g. https://console.lunogram.com/api/client/projects/<project_id>/
-        project = _client_base(url_endpoint) + f'projects/{self.project_id}/'
+    """Builds the project-scoped Client API URLs.
 
-        self.user = _user(project)
-        self.organization = _org(project)
-        self.push = _push(project)
-        self.auth_methods = _auth_methods(project)
+    Without `project_id`, the project is looked up from `api_key` the first time
+    a URL is built and cached for the client's lifetime. A failed lookup raises
+    `ProjectLookupError` and is not cached, so the next request retries it.
+    """
+
+    def __init__(self, project_id: str | None = None, url_endpoint: str | None = None,
+                 api_key: str | None = None):
+        if project_id is None or project_id == "":
+            if not api_key:
+                raise ValueError("project_id is required when no api_key is given")
+            self._project_id = None
+        else:
+            self._project_id = _validate_project_id(project_id)
+
+        self._api_key = api_key
+        self._api_base = _api_base(url_endpoint)
+        self._lock = threading.Lock()
+
+    @property
+    def project_id(self) -> str:
+        if self._project_id is None:
+            # Concurrent first callers share one lookup.
+            with self._lock:
+                if self._project_id is None:
+                    self._project_id = self._lookup_project_id()
+        return self._project_id
+
+    def _lookup_project_id(self) -> str:
+        response = requests.request(
+            "GET",
+            self._api_base + CURRENT_API_KEY_PATH,
+            headers={
+                'Accept': 'application/json',
+                'Authorization': f"Bearer {self._api_key}",
+            },
+        )
+        if not (200 <= response.status_code < 300):
+            raise ProjectLookupError(
+                f"looking up the API key's project failed with HTTP {response.status_code}; "
+                "pass project_id to skip the lookup",
+                response,
+            )
+
+        try:
+            return _validate_project_id(response.json().get("project_id"))
+        except (ValueError, AttributeError) as e:
+            raise ProjectLookupError(f"API key lookup returned no valid project_id: {e}", response) from e
+
+    def _project(self) -> str:
+        # e.g. https://console.lunogram.com/api/client/projects/<project_id>/
+        return f"{self._api_base}client/projects/{self.project_id}/"
+
+    @property
+    def user(self) -> _user:
+        return _user(self._project())
+
+    @property
+    def organization(self) -> _org:
+        return _org(self._project())
+
+    @property
+    def push(self) -> _push:
+        return _push(self._project())
+
+    @property
+    def auth_methods(self) -> _auth_methods:
+        return _auth_methods(self._project())

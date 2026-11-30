@@ -1,3 +1,4 @@
 from .client import Lunogram, random_user
+from .utils.reference import ProjectLookupError
 
-__all__ = ["Lunogram", "random_user"]
+__all__ = ["Lunogram", "ProjectLookupError", "random_user"]

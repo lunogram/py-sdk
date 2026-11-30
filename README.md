@@ -10,16 +10,23 @@ pip install lunogram-sdk
 
 ## Usage
 
-Every authenticated Client API endpoint is scoped to a **project**. You supply
-the project UUID **once**, when constructing the client, and the SDK injects it
-into every request path automatically. You never pass the project per call.
+Every authenticated Client API endpoint is scoped to a **project**, and the SDK
+injects it into every request path automatically. You never pass the project
+per call.
+
+An API key belongs to exactly one project, so `project_id` is optional: without
+it the SDK looks the project up from the key on the first request
+(`GET /api/admin/auth/key`) and caches it. If the lookup fails, that request
+raises `ProjectLookupError` (carrying the failed `response`); the failure is not
+cached, so the next request retries. Pass `project_id` to skip the lookup, or
+when authenticating with anything other than an API key.
 
 ```python
 from lunogram import Lunogram, random_user
 
 client = Lunogram(
     api_key="your-api-key",
-    project_id="11111111-2222-3333-4444-555555555555",  # your project UUID
+    # project_id="11111111-2222-3333-4444-555555555555",  # optional: skips the lookup
     # url_endpoint="https://console.lunogram.com/api",  # optional host override
 )
 

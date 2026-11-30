@@ -5,12 +5,13 @@ from .utils.reference import client as Reference
 from .app import user, organization, push, sessions
 
 class Lunogram:
-    def __init__(self, api_key, project_id, url_endpoint=None):
-        # Every Client API endpoint is scoped to a project. The project UUID is
-        # supplied once here and injected into every request path automatically;
-        # callers never pass it per request. `url_endpoint` optionally overrides
-        # the API host (e.g. for a staging environment).
-        self.reference = Reference(project_id, url_endpoint)
+    def __init__(self, api_key, project_id=None, url_endpoint=None):
+        # Every Client API endpoint is scoped to a project, injected into every
+        # request path automatically; callers never pass it per request. Without
+        # `project_id` the project is looked up from the API key on the first
+        # request (raising `ProjectLookupError` if that fails). `url_endpoint`
+        # optionally overrides the API host (e.g. for a staging environment).
+        self.reference = Reference(project_id, url_endpoint, api_key=api_key)
         self.user = user(api_key, self.reference)
         self.organization = organization(api_key, self.reference)
         self.push = push(api_key, self.reference)
@@ -50,10 +51,10 @@ def main() -> None:
     """
     Example use ->
 
-    client = Lunogram("Your API key here", "your-project-uuid-here")
+    client = Lunogram("Your API key here")
 
-    > The project UUID is required and is injected into every Client API path,
-    > e.g. /api/client/projects/<project_id>/users
+    > The project is looked up from the API key (or pass project_id) and is
+    > injected into every Client API path, e.g. /api/client/projects/<project_id>/users
 
     > All sdk actions return a list with the api response on index 0, possible errors on index 1
 
